@@ -2,190 +2,222 @@ package com.nasser.tali;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.content.res.ColorStateList;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
-import android.view.Gravity;
-import android.widget.Button;
-import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.SeekBar;
-import android.widget.TextView;
-import android.widget.Toast;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.HashMap;
 
 public class MainActivity extends Activity {
-    private SharedPreferences prefs;
-    private TextView progress;
-
-    private int dp(int v) {
-        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
-    }
-
-    private TextView makeText(String text, int size, int color, int topMargin) {
-        TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(topMargin);
-        t.setLayoutParams(lp);
-        return t;
-    }
-
-    private Button makeButton(String text, boolean primary) {
-        Button btn = new Button(this);
-        btn.setText(text);
-        btn.setAllCaps(false);
-        btn.setTextSize(16);
-        btn.setTextColor(primary ? 0xFF0A2230 : 0xFFFFFFFF);
-        GradientDrawable g = new GradientDrawable();
-        g.setCornerRadius(dp(16));
-        if (primary) {
-            g.setColor(0xFFE9F7F9);
-        } else {
-            g.setColor(0x1AFFFFFF);
-            g.setStroke(dp(1), 0x66FFFFFF);
-        }
-        btn.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(54));
-        lp.topMargin = dp(12);
-        btn.setLayoutParams(lp);
-        return btn;
-    }
-
-    private void addSlider(LinearLayout parent, String title, String key, int max, int def) {
-        int value = prefs.getInt(key, def);
-        TextView label = makeText(title + ": " + value + "%", 15, 0xFFFFFFFF, 22);
-        SeekBar bar = new SeekBar(this);
-        bar.setMax(max);
-        bar.setProgress(value);
-        bar.setProgressTintList(ColorStateList.valueOf(0xFFE9F7F9));
-        bar.setThumbTintList(ColorStateList.valueOf(0xFFE9F7F9));
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
-                label.setText(title + ": " + p + "%");
-                prefs.edit().putInt(key, p).apply();
-            }
-            @Override
-            public void onStartTrackingTouch(SeekBar s) {}
-            @Override
-            public void onStopTrackingTouch(SeekBar s) {}
-        });
-        parent.addView(label);
-        parent.addView(bar);
-    }
-
-    private void refreshProgress() {
-        QuranRepo repo = QuranRepo.get(this);
-        if (repo.size() == 0) {
-            progress.setText("ملف المصحف غير موجود في المشروع");
-            return;
-        }
-        int cur = Math.min(prefs.getInt("current", 0), repo.size() - 1);
-        progress.setText("الآية القادمة: " + repo.header(cur));
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        refreshProgress();
-    }
+    private WebView web;
+    private SharedPreferences sp;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        prefs = getSharedPreferences("tali_prefs", MODE_PRIVATE);
+        sp = getSharedPreferences("tali_prefs", MODE_PRIVATE);
         getWindow().getDecorView().setSystemUiVisibility(0);
-
         if (Build.VERSION.SDK_INT >= 33
             && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         }
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(24), dp(56), dp(24), dp(32));
-        root.setBackground(new GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{0xFF123B4D, 0xFF06141C}));
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF04131C);
+        web = new WebView(this);
+        web.setBackgroundColor(0xFF04131C);
+        WebSettings st = web.getSettings();
+        st.setJavaScriptEnabled(true);
+        st.setDomStorageEnabled(true);
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (!"appassets.local".equals(u.getHost())) return null;
+                String p = u.getPath();
+                if (p == null || p.equals("/")) p = "/index.html";
+                try {
+                    InputStream in = getAssets().open(p.substring(1));
+                    String mime = p.endsWith(".html") ? "text/html"
+                        : p.endsWith(".xml") ? "text/xml" : "text/plain";
+                    return new WebResourceResponse(mime, "UTF-8", in);
+                } catch (Exception e) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                        new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+                }
+            }
+        });
+        web.addJavascriptInterface(new Bridge(), "Android");
+        root.addView(web, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        root.setOnApplyWindowInsetsListener((v, i) -> {
+            v.setPadding(0, i.getSystemWindowInsetTop(), 0, i.getSystemWindowInsetBottom());
+            return i;
+        });
+        setContentView(root);
+        root.requestApplyInsets();
+        web.loadUrl("https://appassets.local/index.html");
+    }
 
-        root.addView(makeText("تالي", 36, 0xFFFFFFFF, 0));
-        root.addView(makeText("آية تظهر لك عند كل فتح للجوال", 14, 0xB3FFFFFF, 0));
-        progress = makeText("", 15, 0xFFE9F7F9, 20);
-        root.addView(progress);
-
-        Button perm = makeButton("1) السماح بالعرض فوق التطبيقات", false);
-        ((LinearLayout.LayoutParams) perm.getLayoutParams()).topMargin = dp(28);
-        perm.setOnClickListener(v -> startActivity(new Intent(
-            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:" + getPackageName()))));
-        root.addView(perm);
-
-        Button battery = makeButton("2) استثناء التطبيق من توفير البطارية", false);
-        battery.setOnClickListener(v -> {
+    private void startWatch() {
+        if (sp.getBoolean("enabled", false) && Settings.canDrawOverlays(this)) {
             try {
-                startActivity(new Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:" + getPackageName())));
+                startForegroundService(new Intent(this, WatchService.class));
             } catch (Exception e) {
-                Toast.makeText(this, "تعذر فتح الإعداد", Toast.LENGTH_LONG).show();
+                // ignore
             }
-        });
-        root.addView(battery);
+        }
+    }
 
-        Button on = makeButton("3) تفعيل التطبيق", true);
-        on.setOnClickListener(v -> {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "امنح الصلاحية الأولى أولاً", Toast.LENGTH_LONG).show();
-                return;
+    @Override
+    protected void onResume() {
+        super.onResume();
+        startWatch();
+        web.evaluateJavascript("window.onShow&&window.onShow()", null);
+    }
+
+    @Override
+    public void onBackPressed() {
+        web.evaluateJavascript("window.onBack?window.onBack():false", v -> {
+            if (!"true".equals(v)) finish();
+        });
+    }
+
+    private class Bridge {
+        @JavascriptInterface
+        public String get(String k) {
+            Object o = sp.getAll().get(k);
+            return o == null ? null : String.valueOf(o);
+        }
+
+        @JavascriptInterface
+        public void setStr(String k, String v) { sp.edit().putString(k, v).apply(); }
+
+        @JavascriptInterface
+        public void setInt(String k, int v) { sp.edit().putInt(k, v).apply(); }
+
+        @JavascriptInterface
+        public String status() {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            return String.format("{\"overlay\":%b,\"enabled\":%b,\"battery\":%b}",
+                Settings.canDrawOverlays(MainActivity.this),
+                sp.getBoolean("enabled", false),
+                pm.isIgnoringBatteryOptimizations(getPackageName()));
+        }
+
+        @JavascriptInterface
+        public void requestOverlay() {
+            runOnUiThread(() -> startActivity(new Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:" + getPackageName()))));
+        }
+
+        @JavascriptInterface
+        public void requestBattery() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) {
+                    // ignore
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void setEnabled(boolean on) {
+            sp.edit().putBoolean("enabled", on).apply();
+            runOnUiThread(() -> {
+                if (on) startWatch();
+                else stopService(new Intent(MainActivity.this, WatchService.class));
+            });
+        }
+
+        @JavascriptInterface
+        public void testCard() {
+            runOnUiThread(() -> {
+                moveTaskToBack(true);
+                new android.os.Handler().postDelayed(() -> {
+                    try {
+                        stopService(new Intent(MainActivity.this, OverlayService.class));
+                        startService(new Intent(MainActivity.this, OverlayService.class));
+                    } catch (Exception e) {
+                        // ignore
+                    }
+                }, 700);
+            });
+        }
+
+        @JavascriptInterface
+        public void testReport() {
+            sp.edit().remove("repDay").putString("days", sp.getString("days", "{}")).apply();
+            testCard();
+        }
+
+        @JavascriptInterface
+        public void saveImage(String b64) {
+            try {
+                byte[] d = Base64.decode(b64, Base64.DEFAULT);
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, "tali_" + System.currentTimeMillis() + ".png");
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Tali");
+                Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                try (OutputStream o = getContentResolver().openOutputStream(u)) {
+                    o.write(d);
+                }
+            } catch (Exception e) {
+                // ignore
             }
-            prefs.edit().putBoolean("enabled", true).apply();
-            startForegroundService(new Intent(this, WatchService.class));
-            Toast.makeText(this, "تم التفعيل", Toast.LENGTH_SHORT).show();
-        });
-        root.addView(on);
+        }
 
-        Button off = makeButton("إيقاف التطبيق", false);
-        off.setOnClickListener(v -> {
-            prefs.edit().putBoolean("enabled", false).apply();
-            stopService(new Intent(this, WatchService.class));
-            Toast.makeText(this, "تم الإيقاف", Toast.LENGTH_SHORT).show();
-        });
-        root.addView(off);
+        @JavascriptInterface
+        public void share(String text) {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_TEXT, text);
+            runOnUiThread(() -> startActivity(Intent.createChooser(i, null)));
+        }
 
-        root.addView(makeText("الموضع: 0% أعلى الشاشة، 100% أسفلها", 12, 0x99FFFFFF, 28));
-        addSlider(root, "شفافية البطاقة", "transparency", 80, 40);
-        addSlider(root, "موضع البطاقة", "position", 100, 15);
-
-        Button test = makeButton("تجربة البطاقة", true);
-        ((LinearLayout.LayoutParams) test.getLayoutParams()).topMargin = dp(28);
-        test.setOnClickListener(v -> {
-            if (!Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "امنح الصلاحية أولاً", Toast.LENGTH_LONG).show();
-                return;
+        @JavascriptInterface
+        public void shareImage(String b64) {
+            try {
+                byte[] d = Base64.decode(b64, Base64.DEFAULT);
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, "tali_" + System.currentTimeMillis() + ".png");
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Tali");
+                Uri u = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                try (OutputStream o = getContentResolver().openOutputStream(u)) {
+                    o.write(d);
+                }
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("image/png");
+                i.putExtra(Intent.EXTRA_STREAM, u);
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> startActivity(Intent.createChooser(i, null)));
+            } catch (Exception e) {
+                // ignore
             }
-            stopService(new Intent(this, OverlayService.class));
-            startService(new Intent(this, OverlayService.class));
-        });
-        root.addView(test);
-
-        root.addView(makeText("نص القرآن: مشروع تنزيل (tanzil.net)", 12, 0x80FFFFFF, 28));
-
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        sv.addView(root);
-        setContentView(sv);
+        }
     }
 }
