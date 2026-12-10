@@ -7,7 +7,9 @@ import android.content.Intent;
 public class BootReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
-        if (!Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) return;
+        String a = i.getAction();
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(a)
+            && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
         boolean enabled = c.getSharedPreferences("tali_prefs", Context.MODE_PRIVATE)
             .getBoolean("enabled", false);
         if (!enabled) return;
