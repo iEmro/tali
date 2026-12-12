@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Typeface;
@@ -87,6 +90,13 @@ public class OverlayService extends Service {
         } catch (Exception e) { /* ignore */ }
     }
 
+    private String text(int i) {
+        String t = repo.texts.get(i), bm = repo.texts.get(0);
+        if (i > 0 && repo.ayas.get(i) == 1 && repo.suras.get(i) != 1 && t.startsWith(bm + " "))
+            t = t.substring(bm.length() + 1);
+        return t;
+    }
+
     private void show(int idx) {
         if (repo.size() == 0) {
             head.setText("تالي");
@@ -99,7 +109,7 @@ public class OverlayService extends Service {
         shown = idx;
         head.setText(repo.header(idx));
         part.setText(repo.partLine(idx));
-        String t = repo.texts.get(idx);
+        String t = text(idx);
         ayah.setText(t);
         ayah.setTextSize(t.length() > 200 ? 20 : (t.length() > 100 ? 23 : 27));
         scroll.scrollTo(0, 0);
@@ -192,10 +202,15 @@ public class OverlayService extends Service {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
         card.setPadding(dp(22), dp(20), dp(22), dp(18));
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{(a << 24) | c1, (a << 24) | c2});
-        bg.setCornerRadius(dp(30));
-        bg.setStroke(dp(1), ((int) (255 * (0.1f + 0.26f * op)) << 24) | (fg & 0xFFFFFF));
+        base.setCornerRadius(dp(30));
+        base.setStroke(dp(1), ((int) (255 * (0.14f + 0.3f * op)) << 24) | (fg & 0xFFFFFF));
+        int sa = (int) (255 * (0.05f + 0.2f * op));
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{(sa << 24) | 0xFFFFFF, ((sa / 5) << 24) | 0xFFFFFF, 0x00FFFFFF});
+        sheen.setCornerRadius(dp(30));
+        Drawable bg = new LayerDrawable(new Drawable[]{base, sheen});
 
         head = new TextView(this);
         head.setTextSize(13);
@@ -270,6 +285,7 @@ public class OverlayService extends Service {
         w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
         w.setDimAmount(0f);
+        w.setFormat(PixelFormat.TRANSLUCENT);
         w.setBackgroundDrawable(bg);
         w.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         int room = getResources().getDisplayMetrics().heightPixels - dp(320);
@@ -283,6 +299,7 @@ public class OverlayService extends Service {
             w.setBackgroundBlurRadius(dp(Math.round(blurPct * 0.4f)));
         }
         dialog.show();
+        if (blur) w.setBackgroundBlurRadius(dp(Math.round(blurPct * 0.4f)));
         return START_NOT_STICKY;
     }
 
