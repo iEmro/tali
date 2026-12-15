@@ -5,7 +5,18 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Outline;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.ViewOutlineProvider;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
@@ -43,7 +54,7 @@ public class OverlayService extends Service {
     private LinearLayout row;
     private IconButton heart;
     private int shown, fg;
-    private boolean report;
+    private boolean report, building;
 
     @Override
     public IBinder onBind(Intent i) { return null; }
@@ -155,9 +166,23 @@ public class OverlayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (dialog != null) return START_NOT_STICKY;
+        if (dialog != null || building) return START_NOT_STICKY;
+        building = true;
         repo = QuranRepo.get(this);
         sp = getSharedPreferences("tali_prefs", MODE_PRIVATE);
+        if (TaliAccess.ready() && sp.getInt("blur", 30) > 0) {
+            new Handler(Looper.getMainLooper()).postDelayed(() ->
+                TaliAccess.shot(b -> new Handler(Looper.getMainLooper()).post(() -> {
+                    try { build(b); } catch (Exception e) { building = false; }
+                })), 300);
+        } else {
+            try { build(null); } catch (Exception e) { building = false; }
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void build(Bitmap shot) {
+        if (dialog != null) return;
         int transparency = sp.getInt("transparency", 60);
         int blurPct = sp.getInt("blur", 30);
         int position = sp.getInt("position", 50);
@@ -167,10 +192,9 @@ public class OverlayService extends Service {
         int c1 = TC[ti][0], c2 = TC[ti][1];
         fg = TC[ti][2];
 
-        WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
-        boolean blur = Build.VERSION.SDK_INT >= 31 && wm.isCrossWindowBlurEnabled();
+        boolean real = shot != null && Build.VERSION.SDK_INT >= 31;
         float op = 1f - transparency / 100f;
-        if (!blur) op = Math.max(op, 0.9f);
+        if (!real) op = Math.max(op, 0.8f);
         int a = Math.round(255 * op);
 
         final GestureDetector gd = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
@@ -276,17 +300,42 @@ public class OverlayService extends Service {
         if (sp.contains("days") && !dkey(0).equals(sp.getString("repDay", ""))) showReport();
         else show(sp.getInt("current", 0) < repo.size() ? sp.getInt("current", 0) : 0);
 
+        card.setBackground(bg);
+        FrameLayout root = new FrameLayout(this);
+        root.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View v, Outline o) {
+                o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(30));
+            }
+        });
+        root.setClipToOutline(true);
+        ImageView iv = null;
+        float scale = 4f;
+        if (real) {
+            Bitmap small = Bitmap.createScaledBitmap(shot, Math.max(1, shot.getWidth() / 4),
+                Math.max(1, shot.getHeight() / 4), true);
+            scale = (float) shot.getWidth() / small.getWidth();
+            iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.MATRIX);
+            iv.setImageBitmap(small);
+            float rad = Math.max(1f, blurPct * 0.4f * getResources().getDisplayMetrics().density);
+            iv.setRenderEffect(RenderEffect.createBlurEffect(rad, rad, Shader.TileMode.CLAMP));
+            root.addView(iv, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        }
+        root.addView(card, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
         dialog = new Dialog(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
         dialog.setCancelable(false);
         dialog.setCanceledOnTouchOutside(false);
-        dialog.setContentView(card);
+        dialog.setContentView(root);
         Window w = dialog.getWindow();
         w.setType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);
         w.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
             | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
         w.setDimAmount(0f);
         w.setFormat(PixelFormat.TRANSLUCENT);
-        w.setBackgroundDrawable(bg);
+        w.setBackgroundDrawable(new ColorDrawable(0));
         w.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         int room = getResources().getDisplayMetrics().heightPixels - dp(320);
         WindowManager.LayoutParams lp = w.getAttributes();
@@ -294,17 +343,25 @@ public class OverlayService extends Service {
         w.setAttributes(lp);
         w.setLayout(getResources().getDisplayMetrics().widthPixels - dp(32),
             WindowManager.LayoutParams.WRAP_CONTENT);
-        if (blur) {
-            w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND);
-            w.setBackgroundBlurRadius(dp(Math.round(blurPct * 0.4f)));
-        }
         dialog.show();
-        if (blur) w.setBackgroundBlurRadius(dp(Math.round(blurPct * 0.4f)));
-        return START_NOT_STICKY;
+        final ImageView fiv = iv;
+        final float fsc = scale;
+        if (fiv != null) {
+            root.post(() -> {
+                int[] loc = new int[2];
+                root.getLocationOnScreen(loc);
+                Matrix m = new Matrix();
+                m.postScale(fsc, fsc);
+                m.postTranslate(-loc[0], -loc[1]);
+                fiv.setImageMatrix(m);
+            });
+        }
+        building = false;
     }
 
     @Override
     public void onDestroy() {
+        building = false;
         if (dialog != null) {
             dialog.dismiss();
             dialog = null;

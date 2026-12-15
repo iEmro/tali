@@ -153,6 +153,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String blurMode() {
+            return TaliAccess.ready() ? "real" : "none";
+        }
+
+        @JavascriptInterface
+        public void openAccess() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        }
+
+        @JavascriptInterface
         public void testCard() {
             runOnUiThread(() -> {
                 moveTaskToBack(true);
